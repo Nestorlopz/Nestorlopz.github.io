@@ -1,0 +1,166 @@
+mi_app/
+├─ package.json
+├─ server.js
+├─ db.js
+└─ public/
+    ├─ index.html
+    ├─ style.css
+    └─ script.js
+{
+  "name": "mi_app",
+  "version": "1.0.0",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "pg": "^8.11.0",
+    "body-parser": "^1.20.2"
+  }
+}
+const { Pool } = require('pg');
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: { rejectUnauthorized: false }
+});
+
+module.exports = pool;
+const express = require('express');
+const bodyParser = require('body-parser');
+const pool = require('./db');
+
+const app = express();
+app.use(bodyParser.json());
+app.use(express.static('public'));
+
+// Consultar todos los registros
+app.get('/usuarios', async (req, res) => {
+  const result = await pool.query('SELECT * FROM usuarios ORDER BY id');
+  res.json(result.rows);
+});
+
+// Consultar registro individual
+app.get('/usuarios/:id', async (req, res) => {
+  const result = await pool.query('SELECT * FROM usuarios WHERE id=$1', [req.params.id]);
+  res.json(result.rows[0]);
+});
+
+// Agregar registro
+app.post('/usuarios', async (req, res) => {
+  const { nombre, email, edad } = req.body;
+  const result = await pool.query(
+    'INSERT INTO usuarios(nombre,email,edad) VALUES($1,$2,$3) RETURNING *',
+    [nombre,email,edad]
+  );
+  res.json(result.rows[0]);
+});
+
+// Editar registro
+app.put('/usuarios/:id', async (req, res) => {
+  const { nombre, email, edad } = req.body;
+  const result = await pool.query(
+    'UPDATE usuarios SET nombre=$1,email=$2,edad=$3 WHERE id=$4 RETURNING *',
+    [nombre,email,edad,req.params.id]
+  );
+  res.json(result.rows[0]);
+});
+
+// Eliminar registro
+app.delete('/usuarios/:id', async (req, res) => {
+  await pool.query('DELETE FROM usuarios WHERE id=$1', [req.params.id]);
+  res.sendStatus(204);
+});
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`Servidor corriendo en puerto ${PORT}`));
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Gestión de Usuarios</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>Gestión de Usuarios</h1>
+  <section id="formulario">
+    <input type="hidden" id="userId">
+    <input type="text" id="nombre" placeholder="Nombre">
+    <input type="email" id="email" placeholder="Email">
+    <input type="number" id="edad" placeholder="Edad">
+    <button onclick="guardarUsuario()">Guardar</button>
+  </section>
+  <section id="registros">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th><th>Nombre</th><th>Email</th><th>Edad</th><th>Acciones</th>
+        </tr>
+      </thead>
+      <tbody id="usuariosBody"></tbody>
+    </table>
+  </section>
+  <script src="script.js"></script>
+</body>
+</html>
+body { font-family: Arial; margin:20px; background:#f5f5f5; }
+input, button { margin:5px; padding:5px; }
+table { width:100%; border-collapse:collapse; margin-top:20px; }
+th, td { border:1px solid #ccc; padding:8px; text-align:left; }
+th { background:#eee; }
+async function cargarUsuarios() {
+  const res = await fetch('/usuarios');
+  const usuarios = await res.json();
+  const tbody = document.getElementById('usuariosBody');
+  tbody.innerHTML = '';
+  usuarios.forEach(u=>{
+    tbody.innerHTML += `<tr>
+      <td>${u.id}</td>
+      <td>${u.nombre}</td>
+      <td>${u.email}</td>
+      <td>${u.edad}</td>
+      <td>
+        <button onclick="editarUsuario(${u.id})">Editar</button>
+        <button onclick="eliminarUsuario(${u.id})">Eliminar</button>
+      </td>
+    </tr>`;
+  });
+}
+
+async function guardarUsuario() {
+  const id = document.getElementById('userId').value;
+  const nombre = document.getElementById('nombre').value;
+  const email = document.getElementById('email').value;
+  const edad = parseInt(document.getElementById('edad').value);
+  if(!nombre||!email||!edad) return alert('Complete todos los campos');
+  const data={nombre,email,edad};
+  if(id) await fetch(`/usuarios/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  else await fetch('/usuarios',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  limpiarFormulario(); cargarUsuarios();
+}
+
+async function editarUsuario(id){
+  const res = await fetch(`/usuarios/${id}`);
+  const u = await res.json();
+  document.getElementById('userId').value=u.id;
+  document.getElementById('nombre').value=u.nombre;
+  document.getElementById('email').value=u.email;
+  document.getElementById('edad').value=u.edad;
+}
+
+async function eliminarUsuario(id){
+  if(confirm('Eliminar usuario?')){
+    await fetch(`/usuarios/${id}`,{method:'DELETE'});
+    cargarUsuarios();
+  }
+}
+
+function limpiarFormulario(){ 
+  document.getElementById('userId').value='';
+  document.getElementById('nombre').value='';
+  document.getElementById('email').value='';
+  document.getElementById('edad').value='';
+}
+
+window.onload = cargarUsuarios;
